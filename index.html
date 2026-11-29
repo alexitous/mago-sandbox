@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#1b1430">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Mago Sandbox</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./src/style.css">
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+  <div id="spells"></div>
+  <div id="spellname"></div>
+  <div id="fps"></div>
+  <button id="reset" class="btn small" aria-label="Reiniciar">↺</button>
+  <div id="stick"><div id="knob"></div></div>
+  <button id="jump" class="btn round" aria-label="Saltar">⤒</button>
+  <button id="cast" class="btn round big" aria-label="Lanzar">✦</button>
+  <div id="cross"></div>
+</div>
+<div id="title">
+  <h1>Mago Sandbox</h1>
+  <p id="titlemsg">Cargando…</p>
+  <p class="help touch">Pulgar izquierdo: moverte · Pulgar derecho: mirar · ✦ lanza (mantén para cargar)</p>
+  <p class="help mouse">WASD moverte · Ratón mirar · Clic lanza (mantén para cargar) · 1-4 hechizo · Espacio salta · R reinicia</p>
+</div>
+<script type="module" src="./src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+{
+  "name": "mago-sandbox",
+  "version": "0.1.0",
+  "description": "Sandbox de mago en el navegador, pensado para m\u00f3vil. Todo por c\u00f3digo.",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host",
+    "test": "vitest run",
+    "shot": "node tools/shot.mjs"
+  },
+  "keywords": [],
+  "type": "module",
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "playwright-core": "^1.65.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  },
+  "private": true
+}

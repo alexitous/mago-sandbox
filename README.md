@@ -1,0 +1,47 @@
+# Mago Sandbox
+
+Un sandbox de mago en primera persona para el navegador, pensado para jugar en el móvil. Cuatro hechizos
+(fuego, singularidad, viento y rayo) y una aldea de 368 piezas con física que se rompe de verdad.
+Todo está hecho por código: no hay modelos 3D ni texturas.
+
+## Jugar
+
+- **Móvil**: pulgar izquierdo mueve, pulgar derecho mira, ✦ lanza (mantener carga el fuego y sostiene la singularidad), ⤒ salta, ↺ reinicia.
+- **Teclado y ratón**: WASD, ratón, clic para lanzar, 1-4 o la rueda cambian de hechizo, Espacio salta, R reinicia.
+
+## Desarrollo
+
+```
+npm install
+npm run dev      # servidor local, también en la red (para abrirlo desde el móvil)
+npm test         # pruebas de la aldea (vitest)
+npm run build    # comprueba tipos y escribe dist/
+npm run shot     # prueba de humo con capturas en shots/ (necesita un Chromium; CHROME=/ruta)
+```
+
+Node 20 o posterior. `dist/` es estático y con rutas relativas: se publica tal cual (GitHub Pages lo hace en cada push a `main`).
+
+## Cómo está hecho
+
+| Dónde | Qué |
+|---|---|
+| `src/main.ts` | arranque, el reloj de paso fijo (1/60), la barra de hechizos y `window.lab` |
+| `src/structures.ts` | la aldea como lista de piezas (función pura, con semilla) y el tope `PIECE_BUDGET` |
+| `src/physics.ts` | Rapier: un cuerpo por pieza, todas dibujadas en un solo `InstancedMesh` |
+| `src/player.ts` | el mago: cápsula con el controlador de personaje de Rapier |
+| `src/spells.ts` | los hechizos y el bastón |
+| `src/fx.ts` | partículas (un solo `Points`), destello y rayos |
+| `src/world.ts` | cielo, suelo, hierba, flores, árboles y montes |
+| `src/input.ts` | tacto, teclado y ratón |
+| `tools/shot.mjs` | lanza cada hechizo sin ventana y comprueba que rompe lo que debe |
+
+Stack: TypeScript, Three.js (WebGL 2), Rapier (WASM), Vite.
+
+## Para agentes
+
+- Parámetros de la dirección: `?capture` (sin reloj: el tiempo solo avanza con `window.lab.step(dt, n)`), `?shot` (oculta los mandos), `?low` (detalle de móvil en escritorio).
+- `window.lab`: `step`, `look(yaw, pitch)`, `move(x, y, z)`, `select(i)`, `press()`, `release()`, `reset()`, `wakeAll()`, `state()`.
+- Antes de dar algo por hecho: `npm test && npm run build && npm run shot`, y mirar las capturas.
+- El servidor de desarrollo no tiene GPU: `npm run shot` dibuja por software. Sirve para ver y para contar piezas, no para medir fps. El rendimiento real se mide en un móvil (contador arriba a la izquierda).
+- No subir `PIECE_BUDGET` ni el número de hierbas sin medir en un móvil.
+- No forzar `sleep()` de las piezas justo después de recolocarlas: Rapier guarda los contactos anteriores y el edificio revienta al despertarlo.

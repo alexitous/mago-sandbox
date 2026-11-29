@@ -1,0 +1,133 @@
+import * as THREE from 'three';
+import { buildHamlet } from './structures';
+import { Physics, STEP } from './physics';
+import { buildWorld } from './world';
+import { Fx } from './fx';
+import { Input } from './input';
+import { Player } from './player';
+import { Spells, SPELLS } from './spells';
+import { mulberry32 } from './rng';
+
+declare global { interface Window { lab: any; } }
+
+const q = new URLSearchParams(location.search);
+const CAPTURE = q.has('capture');   // sin reloj: el tiempo solo avanza con window.lab.step(dt, n)
+if (q.has('shot')) document.body.classList.add('shot');
+
+async function boot() {
+  const canvas = document.getElementById('game') as HTMLCanvasElement;
+  const coarse = matchMedia('(pointer: coarse)').matches || q.has('low');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !coarse, powerPreference: 'high-performance', preserveDrawingBuffer: CAPTURE });
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  let pixelRatio = Math.min(window.devicePixelRatio || 1, coarse ? 1.5 : 2);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(70, 1, 0.08, 800);
+  const rnd = mulberry32(1234);
+
+  const physics = await Physics.create(buildHamlet());
+  scene.add(physics.mesh);
+  buildWorld(scene, physics, coarse);
+  const fx = new Fx(scene, rnd);
+  const input = new Input(canvas);
+  const player = new Player(physics, camera);
+  const spells = new Spells(scene, camera, physics, fx, player.body, rnd);
+
+  // barra de hechizos
+  const bar = document.getElementById('spells')!, nameEl = document.getElementById('spellname')!;
+  const buttons = SPELLS.map((s, i) => {
+    const b = document.createElement('button');
+    b.className = 'spell'; b.textContent = s.icon; b.style.setProperty('--c', '#' + s.color.toString(16).padStart(6, '0'));
+    b.addEventListener('pointerdown', (e) => { e.preventDefault(); select(i); });
+    bar.appendChild(b);
+    return b;
+  });
+  function select(i: number) {
+    spells.select(i);
+    buttons.forEach((b, j) => b.classList.toggle('on', j === spells.current));
+    nameEl.textContent = SPELLS[spells.current].name;
+  }
+  select(0);
+  input.onSpell = select;
+  input.onReset = () => physics.reset();
+
+  const title = document.getElementById('title')!;
+  document.getElementById('titlemsg')!.textContent = 'Toca para empezar';
+  const start = () => {
+    title.classList.add('hidden');
+    if (input.touch || matchMedia('(pointer: coarse)').matches) {
+      // pantalla completa y apaisado donde el navegador lo permita
+      document.documentElement.requestFullscreen?.().then(() => (screen.orientation as any)?.lock?.('landscape')).catch(() => {});
+    }
+  };
+  input.onFirst = start;
+  title.addEventListener('pointerdown', () => { start(); });
+  if (CAPTURE) title.classList.add('hidden');
+
+  function resize() {
+    const w = window.innerWidth, h = window.innerHeight;
+    renderer.setPixelRatio(pixelRatio);
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.fov = w > h ? 70 : 85;
+    camera.updateProjectionMatrix();
+    fx.setViewport(h);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  let wasHeld = false;
+  function step(dt: number) {
+    input.poll();
+    if (input.castHeld && !wasHeld) spells.press();
+    if (!input.castHeld && wasHeld) spells.release();
+    wasHeld = input.castHeld;
+    player.update(dt, input);
+    spells.update(dt);
+    physics.step();
+    physics.sync();
+    fx.update(dt);
+  }
+  const render = () => renderer.render(scene, camera);
+
+  // reloj: paso fijo de 1/60; si el aparato no llega, se pierde tiempo antes que entrar en espiral
+  const fpsEl = document.getElementById('fps')!;
+  let last = performance.now(), acc = 0, frames = 0, fpsT = last, fps = 0, slow = 0;
+  function frame(now: number) {
+    acc += Math.min(0.1, (now - last) / 1000); last = now;
+    let n = 0;
+    while (acc >= STEP && n < 3) { step(STEP); acc -= STEP; n++; }
+    if (n === 3) acc = 0;
+    render();
+    frames++;
+    if (now - fpsT >= 1000) {
+      fps = Math.round(frames * 1000 / (now - fpsT)); frames = 0; fpsT = now;
+      fpsEl.textContent = fps + ' fps';
+      // si va justo, baja la resolución de dibujo (una sola vez por tramo)
+      slow = fps < 40 ? slow + 1 : 0;
+      if (slow >= 3 && pixelRatio > 0.75) { pixelRatio = Math.max(0.75, pixelRatio - 0.25); slow = 0; resize(); }
+    }
+    requestAnimationFrame(frame);
+  }
+
+  window.lab = {
+    ready: true,
+    step(dt = STEP, n = 1) { for (let i = 0; i < n; i++) step(dt); render(); },
+    look(yaw: number, pitch: number) { player.yaw = yaw; player.pitch = pitch; },
+    move(x: number, y: number, z: number) { player.teleport(x, y, z); },
+    select, press() { input.castHeld = true; }, release() { input.castHeld = false; },
+    reset() { physics.reset(); },
+    wakeAll() { physics.wakeAll(); },
+    state() { return { ...physics.stats(), player: player.position(), spell: SPELLS[spells.current].name, casts: spells.casts, fps, pixelRatio,
+      calls: renderer.info.render.calls, triangles: renderer.info.render.triangles }; },
+  };
+
+  if (CAPTURE) { step(STEP); render(); } else requestAnimationFrame(frame);
+}
+
+boot().catch((err) => {
+  console.error(err);
+  const el = document.getElementById('titlemsg');
+  if (el) el.textContent = 'No se pudo iniciar: ' + (err?.message ?? err);
+});
