@@ -5,7 +5,7 @@ import { buildWorld } from './world';
 import { Fx } from './fx';
 import { Input } from './input';
 import { Player } from './player';
-import { Spells, SPELLS } from './spells';
+import { Spells, SPELLS, CUT } from './spells';
 import { mulberry32 } from './rng';
 
 declare global { interface Window { lab: any; } }
@@ -49,6 +49,7 @@ async function boot() {
     spells.select(i);
     buttons.forEach((b, j) => b.classList.toggle('on', j === spells.current));
     nameEl.textContent = SPELLS[spells.current].name;
+    input.drawMode = spells.current === CUT;
   }
   select(0);
   input.onSpell = select;
@@ -80,8 +81,23 @@ async function boot() {
   resize();
 
   let wasHeld = false, shadows = true;
+  const slashEl = document.getElementById('slash')!;
+  /** La línea que se va dibujando: centrada en la mira, con el ángulo del dedo y el largo que tendrá el corte a 8 m. */
+  function drawSlash() {
+    const on = input.castHeld && spells.current === CUT;
+    slashEl.style.display = on ? 'block' : 'none';
+    if (!on) return;
+    const gx = input.gestureX, gy = input.gestureY, px = Math.hypot(gx, gy);
+    const perPx = (2 * 8 * Math.tan((camera.fov * Math.PI) / 360)) / window.innerHeight;
+    const len = spells.cutWidth(px) / perPx;
+    slashEl.style.width = len + 'px';
+    slashEl.style.marginLeft = -len / 2 + 'px';
+    slashEl.style.transform = `rotate(${px < 14 ? 0 : Math.atan2(gy, gx)}rad)`;
+  }
   function step(dt: number) {
     input.poll();
+    spells.gestureX = input.gestureX; spells.gestureY = input.gestureY; spells.viewH = window.innerHeight;
+    drawSlash();
     if (input.castHeld && !wasHeld) spells.press();
     if (!input.castHeld && wasHeld) spells.release();
     wasHeld = input.castHeld;
@@ -126,8 +142,10 @@ async function boot() {
     move(x: number, y: number, z: number) { player.teleport(x, y, z); },
     select, press() { input.castHeld = true; }, release() { input.castHeld = false; },
     reset() { physics.reset(); },
+    /** Dibuja un trazo de (dx, dy) píxeles y lo suelta: hay que dar pasos antes y después. */
+    gesture(dx: number, dy: number) { input.gestureX = dx; input.gestureY = dy; },
     wakeAll() { physics.wakeAll(); },
-    state() { return { ...physics.stats(), player: player.position(), spell: SPELLS[spells.current].name, casts: spells.casts, fps, pixelRatio, shadows,
+    state() { return { ...physics.stats(), player: player.position(), spell: SPELLS[spells.current].name, casts: spells.casts, cutsHit: spells.cutsHit, fps, pixelRatio, shadows,
       calls: renderer.info.render.calls, triangles: renderer.info.render.triangles }; },
   };
 

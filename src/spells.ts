@@ -8,7 +8,32 @@ export const SPELLS = [
   { name: 'Singularidad', icon: '🌀', color: 0xa24dff },
   { name: 'Viento', icon: '💨', color: 0xbfe8ff },
   { name: 'Rayo', icon: '⚡', color: 0xfff27a },
+  { name: 'Corte', icon: '🗡️', color: 0x9ff6ff },
 ] as const;
+
+/** Índice del Corte: su trazo se dibuja arrastrando mientras se mantiene el botón de lanzar. */
+export const CUT = 4;
+export const CUT_MIN = 1.5, CUT_MAX = 16;
+
+interface Wave { mesh: THREE.Mesh; pos: THREE.Vector3; dir: THREE.Vector3; u: THREE.Vector3; n: THREE.Vector3; half: number; gone: number; hit: Set<number>; }
+
+/** La onda vista en su propio marco: x a lo largo del filo, y fuera del plano de corte, z hacia delante. */
+function waveGeometry() {
+  const N = 24, pos: number[] = [], idx: number[] = [];
+  for (let i = 0; i <= N; i++) {
+    const t = (i / N) * 2 - 1, zf = -0.55 * t * t, body = 1 - t * t;
+    pos.push(t, 0, zf, t, 0, zf - body * 0.7 - 0.02);                      // media luna tumbada en el plano de corte
+    pos.push(t, 0.07 * body + 0.012, zf, t, -0.07 * body - 0.012, zf);     // filo de pie: lo que se ve desde atrás
+  }
+  for (let i = 0; i < N; i++) {
+    const a = i * 4, b = a + 4;
+    idx.push(a, a + 1, b, b, a + 1, b + 1, a + 2, a + 3, b + 2, b + 2, a + 3, b + 3);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  return g;
+}
 
 interface Ball { mesh: THREE.Mesh; vel: THREE.Vector3; life: number; power: number; }
 
@@ -24,6 +49,11 @@ export class Spells {
   private balls: Ball[] = [];
   private ballGeo = new THREE.SphereGeometry(0.28, 10, 8);
   private ballMat = new THREE.MeshBasicMaterial({ color: 0xffb060 });
+  private waves: Wave[] = [];
+  private waveGeo = waveGeometry();
+  /** El trazo del dedo en píxeles (x a la derecha, y hacia abajo) y el alto de la pantalla: los pone main en cada paso. */
+  gestureX = 0; gestureY = 0; viewH = 800;
+  cutsHit = 0;
   private hole: THREE.Group;
   private holeOn = false;
   private holePos = new THREE.Vector3();
@@ -80,6 +110,74 @@ export class Spells {
     this.held = false;
     if (this.current === 0) this.fireball(Math.min(1, 0.35 + this.charge / 1.4));
     if (this.current === 1) this.collapse();
+    if (this.current === CUT) this.cut();
+  }
+
+  // ---- corte
+  /** Ancho en metros de un trazo de `px` píxeles: lo que mide esa línea vista a 8 m. */
+  cutWidth(px: number) {
+    const perPx = (2 * 8 * Math.tan((this.camera.fov * Math.PI) / 360)) / this.viewH;
+    return px < 14 ? 4 : Math.max(CUT_MIN, Math.min(CUT_MAX, px * perPx));
+  }
+
+  private cut() {
+    this.casts++; this.cooldown = 0.3;
+    const gx = this.gestureX, gy = this.gestureY, px = Math.hypot(gx, gy);
+    const dir = this.aim(new THREE.Vector3());
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion);
+    // sin trazo (un toque): corte horizontal
+    const u = px < 14 ? right : right.multiplyScalar(gx / px).addScaledVector(up, -gy / px).normalize();
+    const n = new THREE.Vector3().crossVectors(dir, u).normalize();
+    const half = this.cutWidth(px) / 2;
+    const mesh = new THREE.Mesh(this.waveGeo, new THREE.MeshBasicMaterial({ color: 0xc8fbff, transparent: true, opacity: 0.95,
+      blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false, fog: false }));
+    mesh.frustumCulled = false;
+    mesh.matrixAutoUpdate = false;
+    const pos = new THREE.Vector3().copy(this.camera.position).addScaledVector(dir, 1.2);
+    this.scene.add(mesh);
+    this.waves.push({ mesh, pos, dir, u, n, half, gone: 0, hit: new Set() });
+  }
+
+  private updateWaves(dt: number) {
+    const SPEED = 42, RANGE = 75, r = this.rnd;
+    for (let i = this.waves.length - 1; i >= 0; i--) {
+      const w = this.waves[i], adv = SPEED * dt;
+      // piezas que el filo ha barrido en este paso: a un lado y a otro del plano salen separadas
+      for (const pc of this.physics.pieces) {
+        if (w.hit.has(pc.index)) continue;
+        const t = pc.body.translation();
+        _d.set(t.x - w.pos.x, t.y - w.pos.y, t.z - w.pos.z);
+        const along = _d.dot(w.dir);
+        if (along < -0.8 || along > adv + 0.8) continue;
+        const reach = Math.max(pc.spec.hx, pc.spec.hy, pc.spec.hz);
+        if (Math.abs(_d.dot(w.u)) > w.half + reach * 0.5) continue;
+        const off = _d.dot(w.n);
+        if (Math.abs(off) > 0.45 + reach * 0.6) continue;
+        w.hit.add(pc.index); this.cutsHit++;
+        const side = off >= 0 ? 1 : -1, m = pc.mass;
+        pc.body.applyImpulse({ x: (w.n.x * side * 4.5 + w.dir.x * 7) * m, y: (w.n.y * side * 4.5 + w.dir.y * 7 + 1.5) * m, z: (w.n.z * side * 4.5 + w.dir.z * 7) * m }, true);
+        pc.body.applyTorqueImpulse({ x: w.u.x * side * m * 0.6, y: w.u.y * side * m * 0.6, z: w.u.z * side * m * 0.6 }, true);
+        for (let k = 0; k < 3; k++) this.fx.emit(t.x, t.y, t.z, (r() - 0.5) * 8, r() * 6, (r() - 0.5) * 8, 0xd8fdff, 0.35, 0.5, 9);
+      }
+      w.pos.addScaledVector(w.dir, adv); w.gone += adv;
+      // estela a lo largo del filo, y chispas donde roza el suelo
+      for (let k = 0; k < 5; k++) {
+        const s = (r() * 2 - 1) * w.half;
+        this.fx.emit(w.pos.x + w.u.x * s, w.pos.y + w.u.y * s, w.pos.z + w.u.z * s, (r() - 0.5) * 1.5, (r() - 0.5) * 1.5, (r() - 0.5) * 1.5, 0x8eeaff, 0.3, 0.55);
+      }
+      if (Math.abs(w.u.y) > 0.02) {
+        const s = -w.pos.y / w.u.y;
+        if (Math.abs(s) < w.half) for (let k = 0; k < 3; k++)
+          this.fx.emit(w.pos.x + w.u.x * s, 0.05, w.pos.z + w.u.z * s, (r() - 0.5) * 5, 2 + r() * 5, (r() - 0.5) * 5, 0xc9b98a, 0.5, 0.6, 12);
+      }
+      const fade = 1 - w.gone / RANGE;
+      (w.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, Math.min(1, fade * 2.5)) * 0.95;
+      w.mesh.matrix.makeBasis(w.u, w.n, w.dir).scale(_a.set(w.half, 1 + w.half * 0.25, Math.min(2.2, 0.6 + w.half * 0.3))).setPosition(w.pos);
+      if (w.gone >= RANGE) {
+        this.scene.remove(w.mesh); (w.mesh.material as THREE.Material).dispose(); this.waves.splice(i, 1);
+      }
+    }
   }
 
   // ---- fuego
@@ -185,6 +283,8 @@ export class Spells {
       this.tip(_b);
       this.fx.emit(_b.x, _b.y, _b.z, (r() - 0.5) * 1.5, r() * 1.5, (r() - 0.5) * 1.5, 0xff8a30, 0.35, 0.25 + lift * 0.3);
     }
+
+    this.updateWaves(dt);
 
     // bolas de fuego en vuelo
     for (let i = this.balls.length - 1; i >= 0; i--) {

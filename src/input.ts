@@ -5,6 +5,9 @@ export class Input {
   castHeld = false;
   jump = false;
   touch = false;
+  /** Con un hechizo de trazo, arrastrar mientras se lanza no gira la vista: dibuja (gestoX/Y, en píxeles). */
+  drawMode = false;
+  gestureX = 0; gestureY = 0;
   onSpell: (i: number) => void = () => {};
   onReset: () => void = () => {};
   onFirst: () => void = () => {};
@@ -23,7 +26,7 @@ export class Input {
       this.first();
       if (e.pointerType === 'mouse') {
         if (document.pointerLockElement !== canvas) { canvas.requestPointerLock?.(); return; }
-        if (e.button === 0) this.castHeld = true;
+        if (e.button === 0) { this.castHeld = true; this.gestureX = this.gestureY = 0; }
         return;
       }
       this.touch = true;
@@ -38,7 +41,9 @@ export class Input {
     });
     canvas.addEventListener('pointermove', (e) => {
       if (e.pointerType === 'mouse') {
-        if (document.pointerLockElement === canvas) { this.lookDX += e.movementX; this.lookDY += e.movementY; }
+        if (document.pointerLockElement !== canvas) return;
+        if (this.drawMode && this.castHeld) { this.gestureX += e.movementX; this.gestureY += e.movementY; }
+        else { this.lookDX += e.movementX; this.lookDY += e.movementY; }
         return;
       }
       if (e.pointerId === this.movePid) {
@@ -67,10 +72,13 @@ export class Input {
     cast.addEventListener('pointerdown', (e) => {
       this.first(); e.preventDefault(); cast.setPointerCapture(e.pointerId);
       cpid = e.pointerId; cx = e.clientX; cy = e.clientY; this.castHeld = true; cast.classList.add('down');
+      this.gestureX = this.gestureY = 0;
     });
     cast.addEventListener('pointermove', (e) => {
       if (e.pointerId !== cpid) return;
-      this.lookDX += (e.clientX - cx) * 2.2; this.lookDY += (e.clientY - cy) * 2.2; cx = e.clientX; cy = e.clientY;
+      if (this.drawMode) { this.gestureX += e.clientX - cx; this.gestureY += e.clientY - cy; }
+      else { this.lookDX += (e.clientX - cx) * 2.2; this.lookDY += (e.clientY - cy) * 2.2; }
+      cx = e.clientX; cy = e.clientY;
     });
     const cup = (e: PointerEvent) => { if (e.pointerId === cpid) { cpid = -1; this.castHeld = false; cast.classList.remove('down'); } };
     cast.addEventListener('pointerup', cup); cast.addEventListener('pointercancel', cup);

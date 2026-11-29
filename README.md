@@ -1,13 +1,14 @@
 # Mago Sandbox
 
-Un sandbox de mago en primera persona para el navegador, pensado para jugar en el móvil. Cuatro hechizos
-(fuego, singularidad, viento y rayo) y una aldea de 368 piezas con física que se rompe de verdad.
+Un sandbox de mago en primera persona para el navegador, pensado para jugar en el móvil. Cinco hechizos
+(fuego, singularidad, viento, rayo y corte) y una aldea de 368 piezas con física que se rompe de verdad.
 Todo está hecho por código: no hay modelos 3D ni texturas.
 
 ## Jugar
 
 - **Móvil**: pulgar izquierdo mueve, pulgar derecho mira, ✦ lanza (mantener carga el fuego y sostiene la singularidad), ⤒ salta, ↺ reinicia.
-- **Teclado y ratón**: WASD, ratón, clic para lanzar, 1-4 o la rueda cambian de hechizo, Espacio salta, R reinicia.
+  Con el **Corte**, mantén ✦ y desliza el dedo: el ángulo del trazo es el del corte y su largo, el ancho. Al soltar sale la onda hacia la mira.
+- **Teclado y ratón**: WASD, ratón, clic para lanzar, 1-5 o la rueda cambian de hechizo, Espacio salta, R reinicia.
 
 ## Desarrollo
 
@@ -40,7 +41,7 @@ Stack: TypeScript, Three.js (WebGL 2), Rapier (WASM), Vite.
 ## Para agentes
 
 - Parámetros de la dirección: `?capture` (sin reloj: el tiempo solo avanza con `window.lab.step(dt, n)`), `?shot` (oculta los mandos), `?low` (detalle de móvil en escritorio).
-- `window.lab`: `step`, `look(yaw, pitch)`, `move(x, y, z)`, `select(i)`, `press()`, `release()`, `reset()`, `wakeAll()`, `state()`.
+- `window.lab`: `step`, `look(yaw, pitch)`, `move(x, y, z)`, `select(i)`, `press()`, `release()`, `reset()`, `wakeAll()`, `state()`, y `gesture(dx, dy)` para el trazo del Corte (entre `press()` y `release()`, con pasos en medio).
 - Antes de dar algo por hecho: `npm test && npm run build && npm run shot`, y mirar las capturas.
 - El servidor de desarrollo no tiene GPU: `npm run shot` dibuja por software. Sirve para ver y para contar piezas, no para medir fps. El rendimiento real se mide en un móvil (contador arriba a la izquierda).
 - No subir `PIECE_BUDGET` ni el número de hierbas sin medir en un móvil.

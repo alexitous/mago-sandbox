@@ -95,7 +95,29 @@ await shot(page, '08-rayo');
 await lab(page, 'step', 1 / 60, 80);
 s = await lab(page, 'state');
 check('el rayo rompe el muro', s.moved - m0 >= 3, `(${s.moved - m0} piezas más)`);
-check('se han contado los cuatro lanzamientos', s.casts === 4, `(${s.casts})`);
+// 6b. Corte: un trazo en diagonal contra la torre y otro ancho y horizontal contra el muro.
+await lab(page, 'reset'); await lab(page, 'step');
+await lab(page, 'move', 0, 0, 12); await lab(page, 'look', 0.405, 0.1); await lab(page, 'select', 4);
+await lab(page, 'press'); await lab(page, 'step', 1 / 60, 2); await lab(page, 'gesture', 160, -110); await lab(page, 'step', 1 / 60, 2);
+await shot(page, '08b-corte-trazo');
+await lab(page, 'release'); await lab(page, 'step', 1 / 60, 14); await shot(page, '08c-corte-onda');
+await lab(page, 'step', 1 / 60, 50); await shot(page, '08d-corte-despues');
+s = await lab(page, 'state');
+check('el corte en diagonal parte la torre', s.moved >= 10 && s.cutsHit >= 10, `(${s.moved} movidas, ${s.cutsHit} tocadas por el filo)`);
+const narrow = s.cutsHit;
+await lab(page, 'reset'); await lab(page, 'step');
+await lab(page, 'move', 0, 0, -7); await lab(page, 'look', 0, -0.03);
+await lab(page, 'press'); await lab(page, 'step', 1 / 60, 2); await lab(page, 'gesture', 420, 0); await lab(page, 'step', 1 / 60, 2);
+await lab(page, 'release'); await lab(page, 'step', 1 / 60, 70);
+s = await lab(page, 'state');
+check('un trazo ancho y horizontal siega el muro a lo largo', s.cutsHit - narrow >= 8, `(${s.cutsHit - narrow} tocadas, ${s.moved} movidas)`);
+const wide = s.cutsHit;
+await lab(page, 'reset'); await lab(page, 'step');
+await lab(page, 'press'); await lab(page, 'step', 1 / 60, 2); await lab(page, 'gesture', 0, 30); await lab(page, 'step', 1 / 60, 2);
+await lab(page, 'release'); await lab(page, 'step', 1 / 60, 70);
+s = await lab(page, 'state');
+check('un trazo corto y vertical toca menos piezas que el ancho', s.cutsHit - wide > 0 && s.cutsHit - wide < wide - narrow, `(${s.cutsHit - wide} frente a ${wide - narrow})`);
+check('se han contado los lanzamientos', s.casts === 7, `(${s.casts})`);
 
 // 7. Reiniciar lo deja todo en su sitio.
 await lab(page, 'reset'); await lab(page, 'step', 1 / 60, 240);
