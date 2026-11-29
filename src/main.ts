@@ -9,6 +9,7 @@ import { Spells, SPELLS, CUT } from './spells';
 import { mulberry32 } from './rng';
 
 declare global { interface Window { lab: any; } }
+declare const __BUILD__: string;
 
 const q = new URLSearchParams(location.search);
 const CAPTURE = q.has('capture');   // sin reloj: el tiempo solo avanza con window.lab.step(dt, n)
@@ -112,6 +113,7 @@ async function boot() {
 
   // reloj: paso fijo de 1/60; si el aparato no llega, se pierde tiempo antes que entrar en espiral
   const fpsEl = document.getElementById('fps')!;
+  fpsEl.textContent = 'v' + __BUILD__;
   let last = performance.now(), acc = 0, frames = 0, fpsT = last, fps = 0, slow = 0;
   function frame(now: number) {
     acc += Math.min(0.1, (now - last) / 1000); last = now;
@@ -122,7 +124,7 @@ async function boot() {
     frames++;
     if (now - fpsT >= 1000) {
       fps = Math.round(frames * 1000 / (now - fpsT)); frames = 0; fpsT = now;
-      fpsEl.textContent = fps + ' fps';
+      fpsEl.textContent = fps + ' fps · v' + __BUILD__;
       // si va justo, baja la resolución de dibujo (una sola vez por tramo)
       slow = fps < 40 ? slow + 1 : 0;
       if (slow >= 3) {
@@ -145,7 +147,7 @@ async function boot() {
     /** Dibuja un trazo de (dx, dy) píxeles y lo suelta: hay que dar pasos antes y después. */
     gesture(dx: number, dy: number) { input.gestureX = dx; input.gestureY = dy; },
     wakeAll() { physics.wakeAll(); },
-    state() { return { ...physics.stats(), player: player.position(), spell: SPELLS[spells.current].name, casts: spells.casts, cutsHit: spells.cutsHit, fps, pixelRatio, shadows,
+    state() { return { ...physics.stats(), player: player.position(), spell: SPELLS[spells.current].name, build: __BUILD__, spells: SPELLS.length, casts: spells.casts, cutsHit: spells.cutsHit, fps, pixelRatio, shadows,
       calls: renderer.info.render.calls, triangles: renderer.info.render.triangles }; },
   };
 
