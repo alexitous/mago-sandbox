@@ -19,7 +19,9 @@ async function boot() {
   const coarse = matchMedia('(pointer: coarse)').matches || q.has('low');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: !coarse, powerPreference: 'high-performance', preserveDrawingBuffer: CAPTURE });
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMappingExposure = 1.0;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   let pixelRatio = Math.min(window.devicePixelRatio || 1, coarse ? 1.5 : 2);
 
   const scene = new THREE.Scene();
@@ -28,7 +30,7 @@ async function boot() {
 
   const physics = await Physics.create(buildHamlet());
   scene.add(physics.mesh);
-  buildWorld(scene, physics, coarse);
+  const world = buildWorld(scene, physics, coarse);
   const fx = new Fx(scene, rnd);
   const input = new Input(canvas);
   const player = new Player(physics, camera);
@@ -77,7 +79,7 @@ async function boot() {
   window.addEventListener('resize', resize);
   resize();
 
-  let wasHeld = false;
+  let wasHeld = false, shadows = true;
   function step(dt: number) {
     input.poll();
     if (input.castHeld && !wasHeld) spells.press();
@@ -88,6 +90,7 @@ async function boot() {
     physics.step();
     physics.sync();
     fx.update(dt);
+    world.update(dt, camera.position);
   }
   const render = () => renderer.render(scene, camera);
 
@@ -106,20 +109,25 @@ async function boot() {
       fpsEl.textContent = fps + ' fps';
       // si va justo, baja la resolución de dibujo (una sola vez por tramo)
       slow = fps < 40 ? slow + 1 : 0;
-      if (slow >= 3 && pixelRatio > 0.75) { pixelRatio = Math.max(0.75, pixelRatio - 0.25); slow = 0; resize(); }
+      if (slow >= 3) {
+        slow = 0;
+        if (pixelRatio > 1) { pixelRatio = Math.max(1, pixelRatio - 0.25); resize(); }
+        else if (shadows) { shadows = false; world.setShadows(false); }   // lo último que se quita: las sombras
+        else if (pixelRatio > 0.75) { pixelRatio = 0.75; resize(); }
+      }
     }
     requestAnimationFrame(frame);
   }
 
   window.lab = {
     ready: true,
-    step(dt = STEP, n = 1) { for (let i = 0; i < n; i++) step(dt); render(); },
+    step(dt = STEP, n = 1, draw = true) { for (let i = 0; i < n; i++) step(dt); if (draw) render(); },
     look(yaw: number, pitch: number) { player.yaw = yaw; player.pitch = pitch; },
     move(x: number, y: number, z: number) { player.teleport(x, y, z); },
     select, press() { input.castHeld = true; }, release() { input.castHeld = false; },
     reset() { physics.reset(); },
     wakeAll() { physics.wakeAll(); },
-    state() { return { ...physics.stats(), player: player.position(), spell: SPELLS[spells.current].name, casts: spells.casts, fps, pixelRatio,
+    state() { return { ...physics.stats(), player: player.position(), spell: SPELLS[spells.current].name, casts: spells.casts, fps, pixelRatio, shadows,
       calls: renderer.info.render.calls, triangles: renderer.info.render.triangles }; },
   };
 

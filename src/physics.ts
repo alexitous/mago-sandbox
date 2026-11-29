@@ -26,8 +26,19 @@ export class Physics {
 
     const geo = new THREE.BoxGeometry(1, 1, 1);
     const mat = new THREE.MeshLambertMaterial();
+    // Cada cara se oscurece hacia sus bordes y lleva un moteado: se lee como piedra tallada sin usar texturas.
+    mat.onBeforeCompile = (sh) => {
+      sh.vertexShader = 'varying vec2 vFace;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vFace = uv;');
+      sh.fragmentShader = 'varying vec2 vFace;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+        vec2 fe = min(vFace, 1.0 - vFace);
+        float edge = smoothstep(0.0, 0.09, min(fe.x, fe.y));
+        vec2 cell = floor(vFace * 7.0);
+        float speck = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+        diffuseColor.rgb *= mix(0.55, 1.0, edge) * (0.9 + 0.2 * speck);`);
+    };
     this.mesh = new THREE.InstancedMesh(geo, mat, specs.length);
     this.mesh.frustumCulled = false;
+    this.mesh.castShadow = this.mesh.receiveShadow = true;
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
     specs.forEach((spec, index) => {

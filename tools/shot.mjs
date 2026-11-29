@@ -44,7 +44,7 @@ async function open(query, viewport) {
   return page;
 }
 const lab = (page, fn, ...a) => page.evaluate(([fn, a]) => window.lab[fn](...a), [fn, a]);
-const shot = (page, name) => page.screenshot({ path: path.join(out, name + '.png') });
+const shot = (page, name) => page.screenshot({ path: path.join(out, name + '.png'), timeout: 120000 });
 
 const page = await open('?capture', { width: 844, height: 390 });
 
@@ -56,8 +56,8 @@ check('tras asentarse, todo vuelve a dormir', s.awake === 0, `(${s.awake} despie
 await lab(page, 'reset'); await lab(page, 'step');
 await shot(page, '01-inicio');
 
-// 2. Coste de la física con todo quieto y con todo en el aire (solo CPU; el dibujo aquí va por software).
-const cost = async (n) => page.evaluate((n) => { const t = performance.now(); for (let i = 0; i < n; i++) window.lab.step(1 / 60, 1); return (performance.now() - t) / n; }, n);
+// 2. Coste de la física y la lógica por paso, sin dibujar (el dibujo aquí va por software y no dice nada).
+const cost = async (n) => page.evaluate((n) => { const t = performance.now(); window.lab.step(1 / 60, n, false); return (performance.now() - t) / n; }, n);
 
 // 3. Fuego contra la torre.
 await lab(page, 'look', 0.405, 0.12); await lab(page, 'select', 0);
@@ -102,7 +102,7 @@ await lab(page, 'reset'); await lab(page, 'step', 1 / 60, 240);
 s = await lab(page, 'state');
 check('reiniciar devuelve cada pieza a su sitio', s.moved === 0 && s.awake === 0, `(${s.moved} movidas, ${s.awake} despiertas, máx ${s.maxDisp} m)`);
 const msIdle = await cost(120);
-console.log(`     física+lógica por paso: ${msIdle.toFixed(2)} ms en reposo, ${msBusy.toFixed(2)} ms con la casa en el aire (incluye dibujo por software)`);
+console.log(`     física+lógica por paso: ${msIdle.toFixed(2)} ms en reposo, ${msBusy.toFixed(2)} ms con la casa en el aire (sin dibujo)`);
 console.log(`     dibujo: ${s.calls} llamadas, ${s.triangles} triángulos`);
 
 // 8. Cómo se ve con los mandos, apaisado y en vertical.
