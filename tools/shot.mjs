@@ -53,6 +53,7 @@ await lab(page, 'wakeAll'); await lab(page, 'step', 1 / 60, 300);
 let s = await lab(page, 'state');
 check('la aldea aguanta 5 s despierta sin moverse', s.maxDisp < 0.15 && s.moved === 0, `(desplazamiento máx ${s.maxDisp} m, ${s.pieces} piezas)`);
 check('tras asentarse, todo vuelve a dormir', s.awake === 0, `(${s.awake} despiertas)`);
+check('los 22 árboles están en pie', s.treesStanding === 22, `(${s.treesStanding})`);
 await lab(page, 'reset'); await lab(page, 'step');
 await shot(page, '01-inicio');
 
@@ -117,7 +118,33 @@ await lab(page, 'press'); await lab(page, 'step', 1 / 60, 2); await lab(page, 'g
 await lab(page, 'release'); await lab(page, 'step', 1 / 60, 70);
 s = await lab(page, 'state');
 check('un trazo corto y vertical toca menos piezas que el ancho', s.cutsHit - wide > 0 && s.cutsHit - wide < wide - narrow, `(${s.cutsHit - wide} frente a ${wide - narrow})`);
-check('se han contado los lanzamientos', s.casts === 7, `(${s.casts})`);
+
+// 6c. Árboles: el corte tala (cae entero), el fuego cargado lo hace pedazos, el rayo lo tala.
+const trees = await lab(page, 'trees');
+const near = trees.map((t) => ({ ...t, d: Math.hypot(t.x, t.z - 12) })).sort((a, b) => a.d - b.d);
+const T = near[0], T2 = near[1];
+await lab(page, 'reset'); await lab(page, 'step');
+await lab(page, 'move', T.x, 0, T.z + 9); await lab(page, 'look', 0, 0.02); await lab(page, 'step', 1 / 60, 3);
+await shot(page, '08e-arbol-en-pie');
+await lab(page, 'press'); await lab(page, 'step', 1 / 60, 2); await lab(page, 'gesture', 300, 0); await lab(page, 'step', 1 / 60, 2);
+await lab(page, 'release'); await lab(page, 'step', 1 / 60, 50); await shot(page, '08f-arbol-talado');
+await lab(page, 'step', 1 / 60, 120);
+s = await lab(page, 'state');
+check('el corte tala el árbol sin hacerlo pedazos', s.treesFelled >= 1 && s.treesShattered === 0, `(${s.treesFelled} talados, ${s.treesShattered} en pedazos, ${s.treesStanding} en pie)`);
+await lab(page, 'move', T2.x, 0, T2.z + 10); await lab(page, 'look', 0, 0.12); await lab(page, 'select', 0);
+await lab(page, 'press'); await lab(page, 'step', 1 / 60, 90); await lab(page, 'release'); await lab(page, 'step', 1 / 60, 26);
+await shot(page, '08g-arbol-en-pedazos');
+await lab(page, 'step', 1 / 60, 100);
+s = await lab(page, 'state');
+check('una bola de fuego cargada hace pedazos el árbol', s.treesShattered >= 1, `(${s.treesShattered} en pedazos, ${s.treesFelled} talados, ${s.pieces} piezas activas)`);
+await lab(page, 'reset'); await lab(page, 'step', 1 / 60, 5);
+s = await lab(page, 'state');
+check('reiniciar replanta los árboles', s.treesStanding === 22 && s.moved === 0, `(${s.treesStanding} en pie, ${s.moved} movidas)`);
+check('se han contado los lanzamientos', s.casts === 9, `(${s.casts})`);
+
+// 6d. La charca y las colinas, para verlas.
+await lab(page, 'move', -24, 0, 24); await lab(page, 'look', 0, -0.2); await lab(page, 'step', 1 / 60, 3); await shot(page, '08h-charca');
+await lab(page, 'move', 30, 0, 20); await lab(page, 'look', -1.2, 0.02); await lab(page, 'step', 1 / 60, 3); await shot(page, '08i-colinas');
 
 // 7. Reiniciar lo deja todo en su sitio.
 await lab(page, 'reset'); await lab(page, 'step', 1 / 60, 240);

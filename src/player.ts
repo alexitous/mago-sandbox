@@ -2,6 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import type { Physics } from './physics';
 import type { Input } from './input';
+import { height } from './terrain';
 
 const HALF = 0.5, RAD = 0.35, EYE = 0.7, SPEED = 6.5, JUMP = 6.5, GRAV = 20;
 
@@ -28,7 +29,7 @@ export class Player {
   }
 
   teleport(x: number, y: number, z: number) {
-    this.body.setTranslation({ x, y: y + HALF + RAD + 0.05, z }, true);
+    this.body.setTranslation({ x, y: height(x, z) + y + HALF + RAD + 0.05, z }, true);
     this.vy = 0; this.place();
   }
 
@@ -51,8 +52,10 @@ export class Player {
     if (this.grounded && this.vy < 0) this.vy = 0;
     const t = this.body.translation();
     const nx = Math.max(-110, Math.min(110, t.x + mv.x)), nz = Math.max(-110, Math.min(110, t.z + mv.z));
-    this.body.setNextKinematicTranslation({ x: nx, y: Math.max(HALF + RAD, t.y + mv.y), z: nz });
-    this.camera.position.set(nx, t.y + mv.y + EYE, nz);
+    // por si algo lo cuela bajo el suelo, nunca más abajo que el relieve
+    const ny = Math.max(height(nx, nz) + HALF + RAD, t.y + mv.y);
+    this.body.setNextKinematicTranslation({ x: nx, y: ny, z: nz });
+    this.camera.position.set(nx, ny + EYE, nz);
     this.camera.rotation.set(this.pitch, this.yaw, 0);
   }
 

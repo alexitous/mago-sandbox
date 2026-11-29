@@ -2,6 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import type { Physics } from './physics';
 import type { Fx } from './fx';
+import { buildStaff, type Staff } from './staff';
 
 export const SPELLS = [
   { name: 'Fuego', icon: '🔥', color: 0xff7a2a },
@@ -58,8 +59,9 @@ export class Spells {
   private holeOn = false;
   private holePos = new THREE.Vector3();
   private holeAge = 0;
-  readonly staff: THREE.Group;
+  readonly staff: Staff;
   private orb: THREE.Mesh;
+  private lastEye = new THREE.Vector3();
 
   constructor(private scene: THREE.Scene, private camera: THREE.PerspectiveCamera, private physics: Physics,
               private fx: Fx, private self: RAPIER.RigidBody, private rnd: () => number) {
@@ -74,16 +76,10 @@ export class Spells {
     scene.add(this.hole);
 
     // el bastón, pegado a la cámara
-    this.staff = new THREE.Group();
-    const wood = new THREE.MeshLambertMaterial({ color: 0x6a4424 });
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.032, 1.1, 6), wood);
-    const crook = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.022, 6, 12, Math.PI * 1.4), wood);
-    crook.position.set(0.09, 0.55, 0); crook.rotation.z = Math.PI * 0.1;
-    this.orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.05, 1), new THREE.MeshBasicMaterial({ color: SPELLS[0].color }));
-    this.orb.position.set(0.09, 0.56, 0);
-    this.staff.add(pole, crook, this.orb);
-    this.staff.position.set(0.46, -0.42, -0.8); this.staff.rotation.set(-0.3, 0, -0.3); this.staff.scale.setScalar(0.85);
-    camera.add(this.staff);
+    this.staff = buildStaff();
+    this.orb = this.staff.crystal;
+    this.lastEye.copy(camera.position);
+    camera.add(this.staff.group);
     scene.add(camera);
   }
 
@@ -91,7 +87,7 @@ export class Spells {
     if (this.held) this.release();
     const n = SPELLS.length;
     this.current = i === -1 ? (this.current + n - 1) % n : i === -2 ? (this.current + 1) % n : Math.max(0, Math.min(n - 1, i));
-    (this.orb.material as THREE.MeshBasicMaterial).color.setHex(SPELLS[this.current].color);
+    this.staff.setColor(SPELLS[this.current].color);
   }
 
   private aim(out: THREE.Vector3) { return this.camera.getWorldDirection(out); }
@@ -145,19 +141,21 @@ export class Spells {
       const w = this.waves[i], adv = SPEED * dt;
       // piezas que el filo ha barrido en este paso: a un lado y a otro del plano salen separadas
       for (const pc of this.physics.pieces) {
-        if (w.hit.has(pc.index)) continue;
+        if (!pc.active || w.hit.has(pc.id)) continue;
         const t = pc.body.translation();
         _d.set(t.x - w.pos.x, t.y - w.pos.y, t.z - w.pos.z);
         const along = _d.dot(w.dir);
         if (along < -0.8 || along > adv + 0.8) continue;
-        const reach = Math.max(pc.spec.hx, pc.spec.hy, pc.spec.hz);
+        const reach = pc.reach;
         if (Math.abs(_d.dot(w.u)) > w.half + reach * 0.5) continue;
         const off = _d.dot(w.n);
         if (Math.abs(off) > 0.45 + reach * 0.6) continue;
-        w.hit.add(pc.index); this.cutsHit++;
-        const side = off >= 0 ? 1 : -1, m = pc.mass;
-        pc.body.applyImpulse({ x: (w.n.x * side * 4.5 + w.dir.x * 7) * m, y: (w.n.y * side * 4.5 + w.dir.y * 7 + 1.5) * m, z: (w.n.z * side * 4.5 + w.dir.z * 7) * m }, true);
-        pc.body.applyTorqueImpulse({ x: w.u.x * side * m * 0.6, y: w.u.y * side * m * 0.6, z: w.u.z * side * m * 0.6 }, true);
+        w.hit.add(pc.id); this.cutsHit++;
+        const side = off >= 0 ? 1 : -1;
+        // a un árbol el filo lo tala: cae entero hacia delante, sin hacerse pedazos
+        if (pc.tree) this.physics.kick(pc, w.dir.x * 4.5, 0.5, w.dir.z * 4.5);
+        else this.physics.kick(pc, w.n.x * side * 4.5 + w.dir.x * 7, w.n.y * side * 4.5 + w.dir.y * 7 + 1.5, w.n.z * side * 4.5 + w.dir.z * 7);
+        this.physics.spin(pc, w.u.x * side * 0.6, w.u.y * side * 0.6, w.u.z * side * 0.6);
         for (let k = 0; k < 3; k++) this.fx.emit(t.x, t.y, t.z, (r() - 0.5) * 8, r() * 6, (r() - 0.5) * 8, 0xd8fdff, 0.35, 0.5, 9);
       }
       w.pos.addScaledVector(w.dir, adv); w.gone += adv;
@@ -187,22 +185,29 @@ export class Spells {
     mesh.scale.setScalar(0.6 + power);
     this.tip(mesh.position);
     this.scene.add(mesh);
-    this.balls.push({ mesh, vel: this.aim(new THREE.Vector3()).multiplyScalar(34), life: 3, power });
+    // sale de la punta del bastón, pero va a dar donde señala la mira (si no, pasa de largo junto a lo apuntado)
+    this.aim(_a);
+    const o = this.camera.position;
+    const hit = this.physics.world.castRay(new RAPIER.Ray({ x: o.x, y: o.y, z: o.z }, { x: _a.x, y: _a.y, z: _a.z }), 80, true,
+      undefined, undefined, undefined, this.self);
+    const target = _b.copy(o).addScaledVector(_a, hit ? Math.max(3, hit.timeOfImpact) : 80);
+    this.balls.push({ mesh, vel: target.sub(mesh.position).normalize().multiplyScalar(34), life: 3, power });
   }
 
   /** Empuja todo lo que haya en el radio; el impulso va con la masa para que piedra y madera salgan parecido. */
   explode(p: THREE.Vector3, radius: number, dv: number) {
     const r = this.rnd;
     for (const pc of this.physics.pieces) {
+      if (!pc.active) continue;
       const t = pc.body.translation();
       _d.set(t.x - p.x, t.y - p.y + 0.6, t.z - p.z);
       const d = _d.length();
       if (d > radius) continue;
-      const f = (1 - d / radius) * dv * pc.mass;
+      const f = (1 - d / radius) * dv;
       _d.multiplyScalar(f / Math.max(d, 0.2));
-      pc.body.applyImpulse({ x: _d.x, y: _d.y, z: _d.z }, true);
+      this.physics.kick(pc, _d.x, _d.y, _d.z);
       const k = f * 0.15;
-      pc.body.applyTorqueImpulse({ x: (r() - 0.5) * k, y: (r() - 0.5) * k, z: (r() - 0.5) * k }, true);
+      this.physics.spin(pc, (r() - 0.5) * k, (r() - 0.5) * k, (r() - 0.5) * k);
     }
   }
 
@@ -237,12 +242,13 @@ export class Spells {
     this.aim(_a);
     const o = this.camera.position, R = 18;
     for (const pc of this.physics.pieces) {
+      if (!pc.active) continue;
       const t = pc.body.translation();
       _d.set(t.x - o.x, t.y - o.y, t.z - o.z);
       const d = _d.length();
       if (d > R || _d.dot(_a) / Math.max(d, 0.01) < 0.82) continue;
-      const f = (1 - d / R) * 17 * pc.mass;
-      pc.body.applyImpulse({ x: _a.x * f, y: _a.y * f + f * 0.25, z: _a.z * f }, true);
+      const f = (1 - d / R) * 17;
+      this.physics.kick(pc, _a.x * f, _a.y * f + f * 0.25, _a.z * f);
     }
     this.tip(_b);
     const r = this.rnd;
@@ -275,10 +281,11 @@ export class Spells {
     if (this.held) this.charge += dt;
     const r = this.rnd;
 
-    // el bastón sube al cargar
+    // el bastón respira, se balancea al andar y sube al cargar
     const lift = this.held ? Math.min(1, this.charge * 1.5) : 0;
-    this.staff.position.y += ((-0.42 + lift * 0.1) - this.staff.position.y) * Math.min(1, dt * 12);
-    this.orb.scale.setScalar(1 + lift * 1.2 + (this.held ? Math.sin(this.charge * 30) * 0.1 : 0));
+    const speed = Math.hypot(this.camera.position.x - this.lastEye.x, this.camera.position.z - this.lastEye.z) / Math.max(dt, 1e-4);
+    this.lastEye.copy(this.camera.position);
+    this.staff.update(dt, this.held ? Math.max(this.charge, 0.01) : 0, speed);
     if (this.held && this.current === 0) {
       this.tip(_b);
       this.fx.emit(_b.x, _b.y, _b.z, (r() - 0.5) * 1.5, r() * 1.5, (r() - 0.5) * 1.5, 0xff8a30, 0.35, 0.25 + lift * 0.3);
@@ -289,7 +296,7 @@ export class Spells {
     // bolas de fuego en vuelo
     for (let i = this.balls.length - 1; i >= 0; i--) {
       const b = this.balls[i], p = b.mesh.position;
-      b.vel.y -= 6 * dt; b.life -= dt;
+      b.vel.y -= 2.5 * dt; b.life -= dt;
       const sp = b.vel.length(), stepLen = sp * dt;
       const hit = this.physics.world.castRay(new RAPIER.Ray({ x: p.x, y: p.y, z: p.z }, { x: b.vel.x / sp, y: b.vel.y / sp, z: b.vel.z / sp }),
         stepLen + 0.3, true, undefined, undefined, undefined, this.self);
@@ -314,16 +321,16 @@ export class Spells {
       this.hole.children[1].rotation.x = Math.PI / 2 + Math.sin(this.holeAge * 1.3) * 0.25;
       const R = 16, P = this.holePos;
       for (const pc of this.physics.pieces) {
+        if (!pc.active) continue;
         const t = pc.body.translation();
         _d.set(P.x - t.x, P.y - t.y, P.z - t.z);
         const d = _d.length();
         if (d > R) continue;
         _d.multiplyScalar(1 / Math.max(d, 0.05));
         const acc = (60 * (1 - d / R) + 14) * grow;
-        const m = pc.mass * dt;
         // tirón hacia el centro + giro alrededor del eje vertical + contra la gravedad
-        pc.body.applyImpulse({ x: (_d.x * acc - _d.z * 16) * m, y: (_d.y * acc + 9.81) * m, z: (_d.z * acc + _d.x * 16) * m }, true);
-        if (d < 2.4) { const v = pc.body.linvel(); pc.body.setLinvel({ x: v.x * 0.9, y: v.y * 0.9, z: v.z * 0.9 }, true); }
+        this.physics.kick(pc, (_d.x * acc - _d.z * 16) * dt, (_d.y * acc + 9.81) * dt, (_d.z * acc + _d.x * 16) * dt);
+        if (d < 2.4 && !pc.rooted) { const v = pc.body.linvel(); pc.body.setLinvel({ x: v.x * 0.9, y: v.y * 0.9, z: v.z * 0.9 }, true); }
       }
       for (let k = 0; k < 4; k++) {
         const a = r() * 6.283, rad = 3 + r() * 5, y = (r() - 0.5) * 3;

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { buildHamlet } from './structures';
+import { terrainGrid } from './terrain';
+import { buildTrees } from './trees';
 import { Physics, STEP } from './physics';
 import { buildWorld } from './world';
 import { Fx } from './fx';
@@ -29,10 +31,13 @@ async function boot() {
   const camera = new THREE.PerspectiveCamera(70, 1, 0.08, 800);
   const rnd = mulberry32(1234);
 
-  const physics = await Physics.create(buildHamlet());
-  scene.add(physics.mesh);
-  const world = buildWorld(scene, physics, coarse);
+  const grid = terrainGrid(), trees = buildTrees();
+  const physics = await Physics.create(buildHamlet(), trees, grid);
+  scene.add(physics.mesh, physics.logs, physics.crowns);
+  const world = buildWorld(scene, physics, coarse, grid);
   const fx = new Fx(scene, rnd);
+  // un árbol que se hace pedazos suelta hojas y astillas
+  physics.onShatter = (p, leaf) => { fx.burst(p, 70, 7, leaf, 1.6, 0.9, 5, 3); fx.burst(p, 25, 5, 0xb08a5a, 0.9, 0.5, 9, 2); };
   const input = new Input(canvas);
   const player = new Player(physics, camera);
   const spells = new Spells(scene, camera, physics, fx, player.body, rnd);
@@ -147,6 +152,7 @@ async function boot() {
     /** Dibuja un trazo de (dx, dy) píxeles y lo suelta: hay que dar pasos antes y después. */
     gesture(dx: number, dy: number) { input.gestureX = dx; input.gestureY = dy; },
     wakeAll() { physics.wakeAll(); },
+    trees() { return trees.map((t) => ({ x: t.x, y: t.y, z: t.z, k: t.k })); },
     state() { return { ...physics.stats(), player: player.position(), spell: SPELLS[spells.current].name, build: __BUILD__, spells: SPELLS.length, casts: spells.casts, cutsHit: spells.cutsHit, fps, pixelRatio, shadows,
       calls: renderer.info.render.calls, triangles: renderer.info.render.triangles }; },
   };

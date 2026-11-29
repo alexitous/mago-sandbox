@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { height } from './terrain';
 
 const MAX = 1400;
 
@@ -81,7 +82,10 @@ export class Fx {
       const f = Math.max(0, this.life[i] / this.span[i]);
       this.vel[i * 3 + 1] -= this.grav[i] * dt;
       this.pos[i * 3] += this.vel[i * 3] * dt; this.pos[i * 3 + 1] += this.vel[i * 3 + 1] * dt; this.pos[i * 3 + 2] += this.vel[i * 3 + 2] * dt;
-      if (this.pos[i * 3 + 1] < 0.03) { this.pos[i * 3 + 1] = 0.03; this.vel[i * 3 + 1] *= -0.3; }
+      if (this.grav[i] > 0 && this.pos[i * 3 + 1] < 1.5) {   // solo lo que cae, y solo cerca del suelo
+        const gy = height(this.pos[i * 3], this.pos[i * 3 + 2]) + 0.03;
+        if (this.pos[i * 3 + 1] < gy) { this.pos[i * 3 + 1] = gy; this.vel[i * 3 + 1] *= -0.3; }
+      }
       this.col[i * 3] = this.base[i * 3] * f; this.col[i * 3 + 1] = this.base[i * 3 + 1] * f * f; this.col[i * 3 + 2] = this.base[i * 3 + 2] * f * f;
       this.size[i] = this.size0[i] * (0.4 + 0.6 * f);
     }

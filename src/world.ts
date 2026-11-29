@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mulberry32 } from './rng';
 import type { Physics } from './physics';
+import { height, pathDistance, KEEP_OUT, PATH, POND, CENTER_Z, type Grid } from './terrain';
 
 const HORIZON = 0xf6d3b8, ZENITH = 0x3f6fd0, FOG = 0xe6cfc4;
 /** De dónde viene el sol (a la espalda y a la derecha del punto de salida: las fachadas quedan iluminadas). */
@@ -43,8 +44,15 @@ function bladeGeometry() {
   return g;
 }
 
-/** Todo lo que se ve y no se rompe: cielo, sol, suelo, hierba, flores, árboles y montes. Sin modelos ni texturas. */
-export function buildWorld(scene: THREE.Scene, physics: Physics, lowDetail: boolean): World {
+const NOISE = `
+float hash2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+  return mix(mix(hash2(i), hash2(i+vec2(1,0)), f.x), mix(hash2(i+vec2(0,1)), hash2(i+vec2(1,1)), f.x), f.y); }
+float fbm3(vec2 p){ return 0.5*vnoise(p) + 0.3*vnoise(p*2.3+5.0) + 0.2*vnoise(p*5.1+11.0); }
+`;
+
+/** Todo lo que se ve y no se rompe: cielo, sol, suelo, agua, hierba, flores, rocas y montes. Sin modelos ni texturas. */
+export function buildWorld(scene: THREE.Scene, physics: Physics, lowDetail: boolean, grid: Grid): World {
   const rng = mulberry32(42);
   const time = { value: 0 };
   scene.fog = new THREE.Fog(FOG, 60, 300);
@@ -68,22 +76,69 @@ export function buildWorld(scene: THREE.Scene, physics: Physics, lowDetail: bool
   sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.04;
   scene.add(sun, sun.target);
 
-  // suelo: manchas de color por vértice, del mismo verde que el pie de la hierba
-  const g = new THREE.PlaneGeometry(700, 700, 100, 100);
-  g.rotateX(-Math.PI / 2);
-  const pos = g.attributes.position, col = new Float32Array(pos.count * 3);
-  const a = new THREE.Color(0x3f7426), b = new THREE.Color(0x5c9433), dry = new THREE.Color(0x8a8f3c), c = new THREE.Color();
+  // suelo: la malla del relieve; el color (manchas, caminos de tierra, orilla, roca en lo empinado) se pinta en el sombreador
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(grid.positions, 3));
+  g.setIndex(new THREE.BufferAttribute(grid.indices, 1));
+  g.computeVertexNormals();
+  const c = new THREE.Color();
   const tint = (x: number, z: number) => 0.5 + 0.25 * Math.sin(x * 0.11 + Math.sin(z * 0.07) * 2) + 0.25 * Math.sin(z * 0.13 + x * 0.05);
   const dryness = (x: number, z: number) => Math.max(0, Math.sin(x * 0.045 + 1.3) * Math.sin(z * 0.06 - 0.4) - 0.35) * 1.4;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), z = pos.getZ(i);
-    c.copy(a).lerp(b, tint(x, z)).lerp(dry, dryness(x, z));
-    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
-  }
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  const ground = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true }));
+  const groundMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  groundMat.onBeforeCompile = (sh) => {
+    sh.uniforms.uPath = { value: PATH.map((p) => new THREE.Vector4(...p)) };
+    sh.vertexShader = 'varying vec3 vW; varying float vSlope;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vW = position; vSlope = 1.0 - normal.y;');
+    sh.fragmentShader = `varying vec3 vW; varying float vSlope; uniform vec4 uPath[${PATH.length}];\n` + NOISE + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      vec2 P = vW.xz;
+      float big = fbm3(P * 0.07), fine = fbm3(P * 0.9), grit = vnoise(P * 6.0);
+      float t = 0.5 + 0.25 * sin(P.x * 0.11 + sin(P.y * 0.07) * 2.0) + 0.25 * sin(P.y * 0.13 + P.x * 0.05);
+      vec3 col = mix(vec3(0.20, 0.40, 0.12), vec3(0.34, 0.55, 0.17), t);
+      col = mix(col, vec3(0.50, 0.52, 0.20), max(0.0, sin(P.x * 0.045 + 1.3) * sin(P.y * 0.06 - 0.4) - 0.35) * 1.4);
+      col *= 0.78 + 0.3 * big + 0.16 * fine;
+      // caminos: tierra pisada con el borde roto
+      float d = 1e9;
+      for (int i = 0; i < ${PATH.length}; i++) { vec2 a = uPath[i].xy, b = uPath[i].zw, pa = P - a, ba = b - a;
+        d = min(d, length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0))); }
+      float path = 1.0 - smoothstep(0.7, 1.9, d + (fine - 0.5) * 1.6);
+      vec3 dirt = mix(vec3(0.42, 0.31, 0.19), vec3(0.56, 0.44, 0.28), grit) * (0.85 + 0.3 * fine);
+      col = mix(col, dirt, path * 0.92);
+      // orilla: barro y arena bajo el nivel del prado
+      float shore = smoothstep(-0.02, -0.45, vW.y) * step(vW.y, 0.2) * step(length(P - vec2(${POND.x.toFixed(1)}, ${POND.z.toFixed(1)})), ${(POND.r + 2).toFixed(1)});
+      col = mix(col, mix(vec3(0.55, 0.48, 0.32), vec3(0.22, 0.2, 0.15), smoothstep(-0.3, -1.2, vW.y)), shore);
+      // roca donde la ladera es empinada
+      col = mix(col, vec3(0.42, 0.40, 0.37) * (0.8 + 0.4 * grit), smoothstep(0.035, 0.09, vSlope));
+      diffuseColor.rgb = col;`);
+  };
+  const ground = new THREE.Mesh(g, groundMat);
   ground.receiveShadow = true;
   scene.add(ground);
+  // llano de fondo, hasta los montes
+  const far = new THREE.Mesh(new THREE.CircleGeometry(900, 40).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x4f8a34 }));
+  far.position.y = -2.55;
+  scene.add(far);
+
+  // la charca: agua con ondas y brillos del sol
+  const water = new THREE.Mesh(new THREE.CircleGeometry(POND.r + 2, 40).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { time, sunDir: { value: SUN_DIR } },
+    vertexShader: 'varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+    fragmentShader: NOISE + `uniform float time; uniform vec3 sunDir; varying vec3 vW;
+      void main(){
+        vec2 P = vW.xz;
+        float n1 = vnoise(P * 1.3 + vec2(time * 0.25, time * 0.18)), n2 = vnoise(P * 2.9 - vec2(time * 0.3, time * 0.12));
+        vec3 nrm = normalize(vec3((n1 - 0.5) * 0.5, 1.0, (n2 - 0.5) * 0.5));
+        vec3 view = normalize(cameraPosition - vW);
+        float fres = pow(1.0 - max(dot(view, nrm), 0.0), 3.0);
+        vec3 col = mix(vec3(0.05, 0.22, 0.28), vec3(0.62, 0.78, 0.92), 0.25 + 0.6 * fres);
+        float glint = pow(max(dot(reflect(-sunDir, nrm), view), 0.0), 90.0);
+        col += vec3(1.0, 0.92, 0.75) * glint * 1.6 + 0.06 * (n1 * n2);
+        gl_FragColor = vec4(col, 0.78 + 0.2 * fres);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  }));
+  water.position.set(POND.x, POND.level, POND.z);
+  scene.add(water);
 
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), e = new THREE.Euler();
 
@@ -103,13 +158,16 @@ export function buildWorld(scene: THREE.Scene, physics: Physics, lowDetail: bool
   };
   const grass = new THREE.InstancedMesh(bladeGeometry(), grassMat, nGrass);
   const gA = new THREE.Color(0x4f9a2c), gB = new THREE.Color(0x86c24a), gDry = new THREE.Color(0xb9b450);
-  for (let i = 0; i < nGrass; i++) {
-    const r = Math.pow(rng(), 0.62) * 70, t = rng() * Math.PI * 2;
-    const x = Math.cos(t) * r, z = Math.sin(t) * r - 6;
+  for (let i = 0, tries = 0; i < nGrass; tries++) {
+    const r = Math.pow(rng(), 0.62) * 72, t = rng() * Math.PI * 2;
+    const x = Math.cos(t) * r, z = Math.sin(t) * r - 6, y = height(x, z);
+    // ni en el agua, ni en mitad del camino (en sus bordes, rala)
+    if (tries < nGrass * 3 && (y < -0.1 || pathDistance(x, z) < 0.8 + rng() * 1.2)) continue;
+    i++;
     const k = (0.2 + rng() * 0.3) * (0.8 + tint(x, z) * 0.5);
     e.set((rng() - 0.5) * 0.5, rng() * 6.283, (rng() - 0.5) * 0.5);
-    grass.setMatrixAt(i, m.compose(p.set(x, 0, z), q.setFromEuler(e), s.set(1 + rng() * 0.8, k, 1)));
-    grass.setColorAt(i, c.copy(gA).lerp(gB, Math.min(1, tint(x, z) * 0.7 + rng() * 0.4)).lerp(gDry, Math.min(1, dryness(x, z))));
+    grass.setMatrixAt(i - 1, m.compose(p.set(x, y, z), q.setFromEuler(e), s.set(1 + rng() * 0.8, k, 1)));
+    grass.setColorAt(i - 1, c.copy(gA).lerp(gB, Math.min(1, tint(x, z) * 0.7 + rng() * 0.4)).lerp(gDry, Math.min(1, dryness(x, z))));
   }
   grass.frustumCulled = false; grass.receiveShadow = true;
   scene.add(grass);
@@ -125,7 +183,9 @@ export function buildWorld(scene: THREE.Scene, physics: Physics, lowDetail: bool
     const n = Math.min(nFlowers - fi, 25 + Math.floor(rng() * 70));
     for (let j = 0; j < n; j++, fi++) {
       const rr = Math.sqrt(rng()) * spread, tt = rng() * 6.283, k = 0.7 + rng() * 0.9;
-      p.set(cx + Math.cos(tt) * rr, 0.22 + rng() * 0.2, cz + Math.sin(tt) * rr);
+      const fx = cx + Math.cos(tt) * rr, fz = cz + Math.sin(tt) * rr, fy = height(fx, fz);
+      const hidden = fy < -0.1 || pathDistance(fx, fz) < 1.5;   // bajo el agua o en el camino: se entierra
+      p.set(fx, hidden ? -9 : fy + 0.22 + rng() * 0.2, fz);
       flowers.setMatrixAt(fi, m.compose(p, q.identity(), s.set(k, k * 0.55, k)));
       flowers.setColorAt(fi, c.setHex(hue).multiplyScalar(0.85 + rng() * 0.3));
     }
@@ -133,33 +193,31 @@ export function buildWorld(scene: THREE.Scene, physics: Physics, lowDetail: bool
   flowers.frustumCulled = false;
   scene.add(flowers);
 
-  // árboles: tronco y tres copas facetadas; el tronco es sólido
-  const nTrees = 22;
-  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.2, 0.36, 2.8, 7), new THREE.MeshLambertMaterial({ color: 0x5b4028 }), nTrees);
-  const crowns = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshLambertMaterial({ flatShading: true }), nTrees * 3);
-  const leaves = [0x3f8a3a, 0x4f9c3e, 0x62a846, 0x2f7438, 0xe09a3c, 0xd4683a];
-  const keepOut = [[-9, -9], [9, -10], [0, -17], [0, -32], [0, 12], [3.5, -1]];
-  for (let i = 0; i < nTrees; i++) {
-    let x = 0, z = 0;
-    for (let tries = 0; tries < 30; tries++) {
-      const r = 15 + rng() * 48, t = rng() * Math.PI * 2;
-      x = Math.cos(t) * r; z = Math.sin(t) * r - 8;
-      if (keepOut.every(([kx, kz]) => Math.hypot(x - kx, z - kz) > 9)) break;
-    }
-    const k = 0.9 + rng() * 0.8;
-    trunks.setMatrixAt(i, m.compose(p.set(x, 1.4 * k, z), q.identity(), s.set(k, k, k)));
-    const hue = new THREE.Color(leaves[Math.floor(rng() * leaves.length)]);
-    const blobs = [[0, 3.3, 0, 2.0, 1.6], [0.9, 4.1, 0.4, 1.4, 1.2], [-0.6, 4.6, -0.5, 1.25, 1.1]];
-    blobs.forEach(([bx, by, bz, w, h], j) => {
-      const jx = (rng() - 0.5) * 0.6, jz = (rng() - 0.5) * 0.6;
-      crowns.setMatrixAt(i * 3 + j, m.compose(p.set(x + (bx + jx) * k, by * k, z + (bz + jz) * k), q.setFromEuler(e.set(rng() * 3, rng() * 6, rng() * 3)), s.set(w * k, h * k, w * k)));
-      crowns.setColorAt(i * 3 + j, c.copy(hue).multiplyScalar(0.9 + j * 0.12));
-    });
-    physics.fixedCylinder(x, z, 1.4 * k, 0.34 * k);
+  // rocas: bolas facetadas y deformadas, sólidas; unas cuantas a la orilla de la charca
+  const nRocks = 40;
+  const rockGeo = new THREE.IcosahedronGeometry(1, 1);
+  const rp = rockGeo.attributes.position;
+  for (let i = 0; i < rp.count; i++) {
+    p.fromBufferAttribute(rp, i);
+    const bump = 0.78 + 0.4 * (0.5 + 0.5 * Math.sin(p.x * 3.1 + p.y * 5.3) * Math.cos(p.z * 4.2 + p.x * 1.7));
+    rp.setXYZ(i, p.x * bump, p.y * bump * 0.8, p.z * bump);
   }
-  trunks.castShadow = crowns.castShadow = true; trunks.receiveShadow = true;
-  trunks.frustumCulled = crowns.frustumCulled = false;
-  scene.add(trunks, crowns);
+  rockGeo.computeVertexNormals();
+  const rocks = new THREE.InstancedMesh(rockGeo, new THREE.MeshLambertMaterial({ flatShading: true }), nRocks);
+  for (let i = 0, tries = 0; i < nRocks && tries < 2000; tries++) {
+    let x: number, z: number;
+    if (i < 9) { const t = rng() * 6.283, r = POND.r - 1.5 + rng() * 3; x = POND.x + Math.cos(t) * r; z = POND.z + Math.sin(t) * r; }
+    else { const t = rng() * 6.283, r = 9 + rng() * 75; x = Math.cos(t) * r; z = Math.sin(t) * r + CENTER_Z; }
+    if (KEEP_OUT.some(([kx, kz]) => Math.hypot(x - kx, z - kz) < 7.5) || pathDistance(x, z) < 2.2) continue;
+    const k = i < 9 ? 0.35 + rng() * 0.6 : 0.3 + Math.pow(rng(), 2.2) * 1.9, y = height(x, z);
+    const sx = k * (0.8 + rng() * 0.5), sy = k * (0.55 + rng() * 0.4), sz = k * (0.8 + rng() * 0.5);
+    rocks.setMatrixAt(i, m.compose(p.set(x, y + sy * 0.25, z), q.setFromEuler(e.set(rng() * 0.5, rng() * 6.283, rng() * 0.5)), s.set(sx, sy, sz)));
+    rocks.setColorAt(i, c.setHex(0x8b8a84).multiplyScalar(0.75 + rng() * 0.4));
+    if (k > 0.45) physics.fixedBall(x, y + sy * 0.2, z, Math.min(sx, sz) * 0.8);
+    i++;
+  }
+  rocks.castShadow = rocks.receiveShadow = true; rocks.frustumCulled = false;
+  scene.add(rocks);
 
   // lomas verdes cerca y montes azulados con nieve al fondo
   const nKnolls = 12;
